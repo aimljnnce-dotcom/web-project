@@ -1,0 +1,11 @@
+[
+  {
+    "id": "133a0ff9-981c-469e-acb2-9bf3bf87657f",
+    "name": "pka",
+    "email": "prajwalcapcut123@gmail.com",
+    "phone": "+916361214228",
+    "salt": "c54bdfff2b07e7e89a347b1f5b13859d",
+    "passwordHash": "9cb1bb071ccf0d58dbb97149b923db63eed8a5d131e7e126baaf86b729bbc12d2dac22a606d39c9323bad3c02f3cc087f9b835bcef9d0b272a3895e6f283dabe",
+    "createdAt": "2026-11-23T18:07:43.330Z"
+  }
+]
