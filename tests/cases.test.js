@@ -198,8 +198,8 @@ test("citizen cases are private; police status updates create history and notifi
   assert.equal(found.result.case.currentStatus, "Person Found");
 
   const citizenAfterFound = await request(`/api/cases?caseId=${caseId}`, { cookie: citizenCookie });
-  assert.equal(citizenAfterFound.result.cases[0].currentStatus, "FIR Registered");
-  assert.equal(citizenAfterFound.result.cases[0].history.some(entry => entry.status === "Person Found"), false);
+  assert.equal(citizenAfterFound.result.cases[0].currentStatus, "Person Found");
+  assert.equal(citizenAfterFound.result.cases[0].history.some(entry => entry.status === "Person Found"), true);
   const publicAfterFound = await request("/api/public/reports");
   assert.equal(publicAfterFound.result.reports.length, 0);
 
@@ -219,8 +219,11 @@ test("citizen cases are private; police status updates create history and notifi
   assert.equal(closed.result.case.currentStatus, "Case Closed");
 
   const citizenAfterClosure = await request(`/api/cases?caseId=${caseId}`, { cookie: citizenCookie });
-  assert.equal(citizenAfterClosure.result.cases[0].currentStatus, "FIR Registered");
-  assert.equal(citizenAfterClosure.result.cases[0].history.some(entry => entry.status === "Case Closed"), false);
+  assert.equal(citizenAfterClosure.result.cases[0].currentStatus, "Case Closed");
+  assert.equal(citizenAfterClosure.result.cases[0].history.some(entry => entry.status === "Case Closed"), true);
+  assert.equal(citizenAfterClosure.result.cases[0].currentRemarks, "Closure approved after police review.");
+  const otherCitizenAfterClosure = await request(`/api/cases/${caseId}`, { cookie: secondCitizenCookie });
+  assert.equal(otherCitizenAfterClosure.response.status, 404);
   const publicAfterClosure = await request("/api/public/reports");
   assert.equal(publicAfterClosure.result.reports.length, 0);
   const publicClosedArchive = await request("/api/public/closed-reports");
@@ -231,7 +234,8 @@ test("citizen cases are private; police status updates create history and notifi
   assert.equal(closedArchive.result.cases[0].currentStatus, "Case Closed");
   assert.equal("reporterPhone" in closedArchive.result.cases[0], true);
   const finalNotifications = await request("/api/notifications", { cookie: citizenCookie });
-  assert.equal(finalNotifications.result.notifications.some(item => ["Person Found", "Case Closed"].includes(item.status)), false);
+  assert.equal(finalNotifications.result.notifications.some(item => item.status === "Person Found"), true);
+  assert.equal(finalNotifications.result.notifications.some(item => item.status === "Case Closed"), true);
 
   const policeArchive = await request(`/api/cases?status=Case%20Closed`, { cookie: policeCookie });
   assert.equal(policeArchive.result.cases[0].caseId, caseId);

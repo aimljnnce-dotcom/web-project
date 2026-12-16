@@ -1,52 +1,24 @@
-const DB_KEY = "findhope_demo_v1";
-const CASE_STATUSES = [
-  "Report Submitted",
-  "Under Verification",
-  "FIR Registered",
-  "Investigation Started",
-  "Person Found",
-  "Case Closed"
-];
-let currentUser = null;
-let loginRole = "citizen";
-let policeTab = "missing";
-let pendingPage = "";
-let searchRequest = 0;
-const $ = id => document.getElementById(id);
-const readDB = () => {
-  try {
-    return { found: [], ...JSON.parse(localStorage.getItem(DB_KEY) || "{}") };
-  } catch {
-    return { found: [] };
-  }
-};
-const saveDB = db => localStorage.setItem(DB_KEY, JSON.stringify(db));
-const escapeHTML = value => String(value ?? "").replace(/[&<>"']/g, character => ({
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;"
-}[character]));
-
-function showToast(message) {
-  const toast = $("toast");
-  toast.textContent = message;
-  toast.classList.add("show");
-  setTimeout(() => toast.classList.remove("show"), 3500);
-}
+let activePublicCaseRecord = null;
+let publicFoundCache = [];
+let citizenOtpSent = false;
 
 function showPage(name) {
-  if (currentUser?.role === "police" && !["police", "changePassword"].includes(name)) {
+  if (currentUser?.role === "police" && !["police", "policeManageCases", "changePassword"].includes(name)) {
     showToast("Police accounts can access only the police workspace.");
     name = "police";
   }
-  if (currentUser?.role === "citizen" && name === "police") {
-    showToast("This section is available only to police accounts.");
-    name = "citizenDashboard";
+  if (currentUser?.role !== "police" && ["police", "policeManageCases"].includes(name)) {
+    if (currentUser?.role === "citizen") {
+      showToast("This section is available only to police accounts.");
+      name = "citizenDashboard";
+    } else {
+      showToast("Please sign in with a police account.");
+      name = "login";
+      setLoginRole("police");
+    }
   }
   document.querySelectorAll(".page").forEach(page => page.classList.remove("active"));
-  const page = $(name + "Page");
+  const page = $(`${name}Page`);
   if (page) page.classList.add("active");
   document.querySelectorAll(".nav-link").forEach(button => {
     button.classList.toggle("active", button.dataset.page === name);
@@ -55,6 +27,7 @@ function showPage(name) {
   if (name === "home") renderHome();
   if (name === "search") renderSearch();
   if (name === "police") renderPolice();
+  if (name === "policeManageCases") renderPoliceManageCases();
   if (name === "citizenDashboard") renderCitizenDashboard();
   if (name === "report" || name === "found") fillReporterFields();
 }
@@ -63,16 +36,55 @@ function updateNav() {
   const nav = $("mainNav");
   const area = $("navActions");
   if (currentUser?.role === "police") {
-    nav.innerHTML = `<button class="nav-link active" data-page="police" onclick="showPage('police')">Police Dashboard</button>`;
-    area.innerHTML = `<span class="muted" style="align-self:center;font-size:12px">Officer: ${escapeHTML(currentUser.name)}</span><button class="btn btn-primary" onclick="logout()">Logout</button>`;
+    nav.innerHTML = `<button class="nav-link" data-page="police" onclick="showPage('police')">Police Dashboard</button><button class="nav-link" data-page="policeManageCases" onclick="showPage('policeManageCases')">Manage Cases</button>`;
+    area.innerHTML = `<span class="nav-user-label">Officer: ${escapeHTML(currentUser.name)}</span><button class="btn btn-primary" onclick="logout()">Logout</button>`;
     return;
   }
-  nav.innerHTML = `<button class="nav-link" data-page="home" onclick="showPage('home')">Home</button><button class="nav-link" data-page="search" onclick="showPage('search')">Search Reports</button><button class="nav-link" data-page="citizenDashboard" onclick="requireCitizen('citizenDashboard')">Track My Case</button><button class="nav-link" data-page="report" onclick="requireCitizen('report')">Report Missing</button><button class="nav-link" data-page="found" onclick="requireCitizen('found')">Report Found</button>`;
+  const badge = unreadNotificationsCount > 0
+    ? `<span class="nav-badge" aria-label="${unreadNotificationsCount} unread updates">${unreadNotificationsCount}</span>`
+    : "";
+  nav.innerHTML = `<button class="nav-link" data-page="home" onclick="showPage('home')">Home</button><button class="nav-link" data-page="search" onclick="showPage('search')">Search Reports</button><button class="nav-link" data-page="citizenDashboard" onclick="requireCitizen('citizenDashboard')">Track My Case ${badge}</button><button class="nav-link" data-page="report" onclick="requireCitizen('report')">Report Missing</button><button class="nav-link" data-page="found" onclick="requireCitizen('found')">Report Found</button>`;
   if (!currentUser) {
     area.innerHTML = `<button class="btn btn-outline" onclick="showPage('login')">Login</button><button class="btn btn-primary" onclick="showPage('register')">Create account</button>`;
     return;
   }
-  area.innerHTML = `<span class="muted" style="align-self:center;font-size:12px">Hi, ${escapeHTML(currentUser.name.split(" ")[0])}</span><button class="btn btn-outline" onclick="requireCitizen('citizenDashboard')">Track My Case</button><button class="btn btn-primary" onclick="logout()">Logout</button>`;
+  area.innerHTML = `<span class="nav-user-label">Hi, ${escapeHTML(currentUser.name.split(" ")[0])}</span><button class="btn btn-primary" onclick="logout()">Logout</button>`;
+}
+
+function syncChangePasswordMode() {
+  const isPolice = loginRole === "police";
+  if ($("changePasswordHeading")) {
+    $("changePasswordHeading").textContent = isPolice ? "Change police password" : "Reset citizen password";
+    $("changePasswordSubtitle").textContent = isPolice
+      ? "Verify your Police ID, email, and current password to set a new password."
+      : "Enter your registered email and mobile number to receive a 6-digit verification code — no current password needed.";
+  }
+  $("changePoliceIdWrap").classList.toggle("hidden", !isPolice);
+  $("changePoliceId").required = isPolice;
+  $("currentPasswordWrap").classList.toggle("hidden", !isPolice);
+  $("currentPassword").required = isPolice;
+
+  $("changePhoneWrap").classList.toggle("hidden", isPolice);
+  $("changePhone").required = !isPolice;
+  $("citizenRequestOtpWrap").classList.toggle("hidden", isPolice);
+
+  const showOtpInputs = !isPolice && citizenOtpSent;
+  $("citizenOtpCodeWrap").classList.toggle("hidden", !showOtpInputs);
+  $("changeOtpCode").required = showOtpInputs;
+  $("demoOtpBanner").classList.toggle("hidden", !showOtpInputs);
+
+  const showPasswordFields = isPolice || citizenOtpSent;
+  $("newPasswordFieldsWrap").classList.toggle("hidden", !showPasswordFields);
+  $("newPassword").required = showPasswordFields;
+  $("confirmPassword").required = showPasswordFields;
+}
+
+function resetCitizenOtpState() {
+  citizenOtpSent = false;
+  if ($("changeOtpCode")) $("changeOtpCode").value = "";
+  if ($("demoOtpBanner")) $("demoOtpBanner").innerHTML = "";
+  if ($("requestResetCodeBtn")) $("requestResetCodeBtn").textContent = "Send 6-digit verification code";
+  syncChangePasswordMode();
 }
 
 function setLoginRole(role) {
@@ -87,8 +99,7 @@ function setLoginRole(role) {
   }
   $("loginPoliceIdWrap").classList.toggle("hidden", role !== "police");
   $("loginPoliceId").required = role === "police";
-  $("changePoliceIdWrap").classList.toggle("hidden", role !== "police");
-  $("changePoliceId").required = role === "police";
+  resetCitizenOtpState();
 }
 
 function togglePassword(inputId, button) {
@@ -98,35 +109,6 @@ function togglePassword(inputId, button) {
   button.textContent = show ? "Hide" : "Show";
   button.setAttribute("aria-label", show ? "Hide password" : "Show password");
 }
-
-async function requestApi(url, method, payload) {
-  let response;
-  try {
-    response = await fetch(url, {
-      method,
-      credentials: "same-origin",
-      headers: payload === undefined ? {} : { "Content-Type": "application/json" },
-      body: payload === undefined ? undefined : JSON.stringify(payload)
-    });
-  } catch {
-    throw new Error("Cannot connect to FindHope. Start it with `npm start` and open http://localhost:3000.");
-  }
-  let result;
-  try {
-    result = await response.json();
-  } catch {
-    throw new Error("The FindHope server returned an invalid response.");
-  }
-  if (!response.ok) {
-    const error = new Error(result.error || "The request could not be completed.");
-    error.status = response.status;
-    throw error;
-  }
-  return result;
-}
-
-const apiGet = url => requestApi(url, "GET");
-const apiPost = (url, payload = {}) => requestApi(url, "POST", payload);
 
 function requireCitizen(page) {
   if (!currentUser) {
@@ -155,8 +137,14 @@ async function logout() {
   try {
     await apiPost("/api/logout");
     currentUser = null;
+    unreadNotificationsCount = 0;
     pendingPage = "";
-    $("loginPassword").value = "";
+    $("loginForm").reset();
+    if ($("citizenCaseTimeline")) {
+      delete $("citizenCaseTimeline").dataset.activeCaseId;
+      $("citizenCaseTimeline").innerHTML = '<div class="empty-state">Choose one of your cases or search by Case ID to view its timeline.</div>';
+    }
+    if ($("citizenCaseId")) $("citizenCaseId").value = "";
     setLoginRole("citizen");
     updateNav();
     showToast("You have signed out.");
@@ -166,186 +154,30 @@ async function logout() {
   }
 }
 
-function signIn(user) {
+async function refreshCitizenUnreadCount() {
+  if (!currentUser || currentUser.role !== "citizen") {
+    unreadNotificationsCount = 0;
+    return;
+  }
+  try {
+    const { notifications } = await apiGet("/api/notifications");
+    unreadNotificationsCount = notifications.filter(item => !item.readAt).length;
+    updateNav();
+  } catch {
+    unreadNotificationsCount = 0;
+  }
+}
+
+async function signIn(user) {
   $("loginPassword").value = "";
   currentUser = user;
+  await refreshCitizenUnreadCount();
   updateNav();
   showToast("Signed in successfully.");
   const destination = pendingPage || (user.role === "police" ? "police" : "citizenDashboard");
   pendingPage = "";
   showPage(destination);
 }
-
-$("loginForm").addEventListener("submit", async event => {
-  event.preventDefault();
-  try {
-    const email = $("loginEmail").value.trim().toLowerCase();
-    const password = $("loginPassword").value;
-    const result = loginRole === "police"
-      ? await apiPost("/api/police/login", {
-        email,
-        policeId: $("loginPoliceId").value.trim().toUpperCase(),
-        password
-      })
-      : await apiPost("/api/citizens/login", { email, password });
-    signIn(result.user);
-  } catch (error) {
-    showToast(error.message || "Unable to verify your login. Please try again.");
-  }
-});
-
-$("registerForm").addEventListener("submit", async event => {
-  event.preventDefault();
-  if (!$("registerForm").reportValidity()) return;
-  try {
-    const result = await apiPost("/api/citizens/register", {
-      name: $("regName").value.trim(),
-      email: $("regEmail").value.trim().toLowerCase(),
-      phone: $("regPhone").value.trim().replace(/[\s()-]/g, ""),
-      password: $("regPassword").value
-    });
-    $("registerForm").reset();
-    $("loginEmail").value = result.user.email;
-    showToast("Account created; please sign in.");
-    showPage("login");
-    setLoginRole("citizen");
-  } catch (error) {
-    showToast(error.message);
-  }
-});
-
-$("changePasswordForm").addEventListener("submit", async event => {
-  event.preventDefault();
-  try {
-    const newPassword = $("newPassword").value;
-    if (newPassword !== $("confirmPassword").value) {
-      showToast("New passwords do not match.");
-      return;
-    }
-    const payload = {
-      email: $("changeEmail").value.trim().toLowerCase(),
-      currentPassword: $("currentPassword").value,
-      newPassword
-    };
-    const endpoint = loginRole === "police" ? "/api/police/change-password" : "/api/citizens/change-password";
-    if (loginRole === "police") payload.policeId = $("changePoliceId").value.trim().toUpperCase();
-    await apiPost(endpoint, payload);
-    $("changePasswordForm").reset();
-    showToast("Password changed. Sign in with your new password.");
-    showPage("login");
-  } catch (error) {
-    showToast(error.message || "Unable to change your password. Please try again.");
-  }
-});
-
-function previewFile(inputId, previewId) {
-  $(inputId).addEventListener("change", event => {
-    const file = event.target.files[0];
-    const image = $(previewId);
-    if (!file) {
-      image.classList.add("hidden");
-      return;
-    }
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      showToast("Choose a JPEG, PNG, or WebP image.");
-      event.target.value = "";
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      showToast("Please choose an image smaller than 2 MB.");
-      event.target.value = "";
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      image.src = reader.result;
-      image.classList.remove("hidden");
-    };
-    reader.onerror = () => showToast("The selected image could not be read.");
-    reader.readAsDataURL(file);
-  });
-}
-
-previewFile("mPhoto", "mPreview");
-previewFile("fPhoto", "fPreview");
-
-$("missingForm").addEventListener("submit", async event => {
-  event.preventDefault();
-  if (!currentUser || currentUser.role !== "citizen") {
-    pendingPage = "report";
-    showToast("Please sign in as a citizen.");
-    showPage("login");
-    setLoginRole("citizen");
-    return;
-  }
-  const photo = $("mPreview").src;
-  if (!photo || $("mPreview").classList.contains("hidden")) {
-    showToast("Please upload a photograph.");
-    return;
-  }
-  try {
-    const result = await apiPost("/api/cases", {
-      name: $("mName").value.trim(),
-      age: $("mAge").value,
-      gender: $("mGender").value,
-      height: $("mHeight").value,
-      weight: $("mWeight").value,
-      build: $("mBuild").value,
-      marks: $("mMarks").value,
-      languages: $("mLanguages").value,
-      photo,
-      date: $("mDate").value,
-      time: $("mTime").value,
-      location: $("mLocation").value.trim(),
-      clothing: $("mClothing").value,
-      belongings: $("mBelongings").value,
-      circumstances: $("mCircumstances").value,
-      relation: $("mRelation").value,
-      station: $("mStation").value,
-      complaint: $("mComplaint").value,
-      policeNotes: $("mPoliceNotes").value
-    });
-    event.target.reset();
-    $("mPreview").classList.add("hidden");
-    showToast(`Case ${result.caseId} submitted for police review.`);
-    showPage("citizenDashboard");
-    await showCitizenCase(result.caseId);
-  } catch (error) {
-    showToast(error.message);
-  }
-});
-
-$("foundForm").addEventListener("submit", event => {
-  event.preventDefault();
-  if (!currentUser || currentUser.role !== "citizen") {
-    showToast("Please sign in as a citizen.");
-    showPage("login");
-    setLoginRole("citizen");
-    return;
-  }
-  const item = {
-    id: Date.now(),
-    age: $("fAge").value,
-    gender: $("fGender").value,
-    height: $("fHeight").value,
-    clothing: $("fClothing").value,
-    location: $("fLocation").value,
-    dateTime: $("fDateTime").value,
-    phone: $("fPhone").value,
-    notes: $("fNotes").value,
-    photo: $("fPreview").classList.contains("hidden") ? "" : $("fPreview").src,
-    status: "Found information",
-    submitted: new Date().toISOString(),
-    type: "found"
-  };
-  const db = readDB();
-  db.found.unshift(item);
-  saveDB(db);
-  event.target.reset();
-  $("fPreview").classList.add("hidden");
-  showToast("Found-person information saved in this demo.");
-  showPage("search");
-});
 
 function reportFromCase(item) {
   return {
@@ -355,6 +187,7 @@ function reportFromCase(item) {
     age: item.age,
     gender: item.gender,
     location: item.location,
+    lastSeenDate: item.lastSeenDate,
     photo: item.photo,
     status: item.currentStatus,
     submitted: item.createdAt,
@@ -362,45 +195,87 @@ function reportFromCase(item) {
   };
 }
 
+function reportFromFound(item) {
+  return {
+    id: item.reportId,
+    reportId: item.reportId,
+    name: "Found-person information",
+    age: item.age,
+    gender: item.gender,
+    location: item.location,
+    photo: "",
+    status: item.status,
+    submitted: item.createdAt,
+    type: "found"
+  };
+}
+
 function photoMarkup(item) {
-  return item.photo
-    ? `<img class="person-photo" src="${item.photo}" alt="Submitted report photograph">`
+  const src = safePhotoSrc(item.photo);
+  return src
+    ? `<img class="person-photo" src="${src}" alt="Submitted report photograph">`
     : '<div class="person-photo">✦</div>';
 }
 
 function cardMarkup(item) {
   const title = item.type === "missing" ? (item.name || "Name not provided") : "Found-person information";
   const sub = item.type === "missing"
-    ? `Age: ${escapeHTML(item.age || "Not known")} · ${escapeHTML(item.gender || "Not specified")}`
-    : `Approx. age: ${escapeHTML(item.age || "Not known")}`;
+    ? `Age: ${escapeHTML(item.age ?? "Not known")} · ${escapeHTML(item.gender || "Not specified")}`
+    : `Approx. age: ${escapeHTML(item.age ?? "Not known")}${item.gender ? ` · ${escapeHTML(item.gender)}` : ""}`;
   const statusClass = `status-${String(item.status || "").toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   const detailsButton = item.type === "missing"
     ? `<button class="btn btn-outline" onclick="viewPublicCase('${escapeHTML(item.caseId)}')">View details</button>`
-    : item.type === "closed"
-      ? `<button class="btn btn-outline" onclick="viewClosedPublicCase('${escapeHTML(item.caseId)}')">View archive details</button>`
-      : `<button class="btn btn-outline" onclick="viewDetail(${item.id},'found')">View details</button>`;
-  return `<article class="person-card">${photoMarkup(item)}<div class="person-info"><span class="pill ${statusClass}">${escapeHTML(item.status)}</span><h3>${escapeHTML(title)}</h3><p>${sub}</p><p>⌖ ${escapeHTML(item.location || "Location not provided")}</p>${item.caseId ? `<p class="case-id-label">Case ID: ${escapeHTML(item.caseId)}</p>` : ""}<div class="card-actions">${detailsButton}</div></div></article>`;
+    : `<button class="btn btn-outline" onclick="viewPublicFound('${escapeHTML(item.reportId)}')">View details</button>`;
+
+  return `
+    <article class="person-card">
+      ${photoMarkup(item)}
+      <div class="person-info">
+        <span class="pill ${statusClass}">${escapeHTML(item.status)}</span>
+        <h3>${escapeHTML(title)}</h3>
+        <p>${sub}</p>
+        <p>⌖ ${escapeHTML(item.location || "Location not provided")}</p>
+        ${item.lastSeenDate ? `<p>Last seen: ${escapeHTML(item.lastSeenDate)}</p>` : ""}
+        ${item.caseId ? `<p class="case-id-label">Case ID: ${escapeHTML(item.caseId)}</p>` : ""}
+        ${item.reportId ? `<p class="case-id-label">Report ID: ${escapeHTML(item.reportId)}</p>` : ""}
+        <div class="card-actions">${detailsButton}</div>
+      </div>
+    </article>
+  `;
 }
 
 async function renderHome() {
   try {
-    const [{ reports }, db] = await Promise.all([
+    const [{ reports }, { reports: foundReports }, { stats }] = await Promise.all([
       apiGet("/api/public/reports"),
-      Promise.resolve(readDB())
+      apiGet("/api/public/found-reports"),
+      apiGet("/api/public/stats")
     ]);
     const missingReports = reports
       .filter(report => !["Person Found", "Case Closed"].includes(report.currentStatus))
       .map(reportFromCase);
-    $("statMissing").textContent = missingReports.length;
-    $("statFound").textContent = db.found.length;
-    $("statResolved").textContent = "—";
-    const items = [...missingReports, ...db.found]
+    publicFoundCache = foundReports;
+    const publicFound = foundReports.map(reportFromFound);
+
+    if ($("statTotalMissing")) $("statTotalMissing").textContent = stats.totalMissing;
+    $("statMissing").textContent = stats.activeMissing;
+    $("statFound").textContent = stats.totalFound;
+    $("statResolved").textContent = stats.resolvedCases;
+
+    const items = [...missingReports, ...publicFound]
       .sort((left, right) => new Date(right.submitted) - new Date(left.submitted))
       .slice(0, 3);
+
     $("recentCards").innerHTML = items.length
       ? items.map(cardMarkup).join("")
-      : '<div class="empty-state">No verified reports have been published yet.</div>';
-    $("recentClosedCards").innerHTML = '<div class="empty-state">Closed case details are available only in the authorized police dashboard.</div>';
+      : stats.awaitingVerification > 0
+        ? `<div class="empty-state">${stats.awaitingVerification} submitted report${stats.awaitingVerification === 1 ? " is" : "s are"} currently awaiting police verification before public listing.</div>`
+        : stats.resolvedCases > 0
+          ? `<div class="empty-state">No active missing alerts are open right now. ${stats.resolvedCases} reported case${stats.resolvedCases === 1 ? " has" : "s have"} been resolved or closed.</div>`
+          : '<div class="empty-state">No verified reports have been published yet.</div>';
+    $("recentClosedCards").innerHTML = stats.resolvedCases > 0
+      ? `<div class="empty-state">${stats.resolvedCases} resolved or closed case${stats.resolvedCases === 1 ? "" : "s"} out of ${stats.totalMissing} total missing report${stats.totalMissing === 1 ? "" : "s"} (${stats.totalFound} found-person report${stats.totalFound === 1 ? "" : "s"} logged). Full closure details remain private in the authorized police dashboard.</div>`
+      : '<div class="empty-state">Closed case details are available only in the authorized police dashboard.</div>';
   } catch (error) {
     $("recentCards").innerHTML = `<div class="empty-state">${escapeHTML(error.message)}</div>`;
   }
@@ -411,14 +286,15 @@ async function renderSearch() {
   const query = ($("searchInput").value || "").trim().toLowerCase();
   const filter = $("statusFilter").value || "all";
   try {
-    const [{ reports }, db] = await Promise.all([
+    const [{ reports }, { reports: foundReports }] = await Promise.all([
       apiGet("/api/public/reports"),
-      Promise.resolve(readDB())
+      apiGet("/api/public/found-reports")
     ]);
     if (requestNumber !== searchRequest) return;
-    const searchable = [...reports.map(reportFromCase), ...db.found];
+    publicFoundCache = foundReports;
+    const searchable = [...reports.map(reportFromCase), ...foundReports.map(reportFromFound)];
     const matches = searchable.filter(item => {
-      const haystack = [item.caseId, item.name, item.location, item.status].join(" ").toLowerCase();
+      const haystack = [item.caseId, item.reportId, item.name, item.location, item.status].join(" ").toLowerCase();
       return haystack.includes(query) && (filter === "all" || item.status === filter);
     });
     $("searchCards").innerHTML = matches.length
@@ -432,339 +308,262 @@ async function renderSearch() {
 
 async function viewPublicCase(caseId) {
   try {
-    const { reports } = await apiGet("/api/public/reports");
-    const item = reports.find(report => report.caseId === caseId);
-    if (!item) {
-      showToast("This case is not available in the public directory.");
-      return;
-    }
+    const { report: item } = await apiGet(`/api/public/reports/${encodeURIComponent(caseId)}`);
+    activePublicCaseRecord = item;
+    const safePhoto = safePhotoSrc(item.photo);
     const fields = [
       ["Case ID", item.caseId],
       ["Age", item.age],
       ["Gender", item.gender],
+      ["Height (cm)", item.height],
+      ["Build", item.build],
+      ["Identification marks", item.identificationMarks],
+      ["Languages spoken", item.languages],
+      ["Date last seen", [item.lastSeenDate, item.lastSeenTime].filter(Boolean).join(" ")],
       ["Last-seen location", item.location],
+      ["Clothing worn", item.clothing],
+      ["Assigned station", item.assignedStation],
       ["Current status", item.currentStatus],
       ["Last updated", formatDateTime(item.updatedAt)]
     ];
-    $("detailContent").innerHTML = `<button class="text-btn" onclick="showPage('search')">← Back to reports</button><article class="detail-card"><span class="eyebrow">POLICE-VERIFIED MISSING-PERSON REPORT</span><h2>${escapeHTML(item.personName || "Missing person")}</h2>${item.photo ? `<img class="detail-photo" src="${item.photo}" alt="Report photo">` : ""}<div class="detail-grid">${fields.map(([label, value]) => `<div class="detail-field"><small>${escapeHTML(label)}</small><strong>${escapeHTML(value || "Not provided")}</strong></div>`).join("")}</div></article>`;
+
+    $("detailContent").innerHTML = `
+      <div class="back-row">
+        <button class="text-btn" onclick="showPage('search')">← Back to reports</button>
+      </div>
+      <article class="detail-card">
+        <div class="detail-header">
+          <div>
+            <span class="eyebrow">POLICE-VERIFIED MISSING-PERSON REPORT</span>
+            <h2>${escapeHTML(item.personName || "Missing person")}</h2>
+          </div>
+          <div class="detail-actions">
+            <button class="btn btn-outline btn-small" type="button" onclick="openMissingPoster(activePublicCaseRecord)">Print Missing Poster</button>
+            <button class="btn btn-primary btn-small" type="button" onclick="openTipModal(activePublicCaseRecord.caseId, activePublicCaseRecord.personName)">Submit Sighting / Tip</button>
+          </div>
+        </div>
+        ${safePhoto ? `<img class="detail-photo" src="${safePhoto}" alt="Report photo">` : ""}
+        <div class="detail-grid">
+          ${fields.map(([label, value]) => `<div class="detail-field"><small>${escapeHTML(label)}</small><strong>${escapeHTML(value === 0 ? "0" : (value || "Not provided"))}</strong></div>`).join("")}
+        </div>
+      </article>
+    `;
     showPage("detail");
   } catch (error) {
     showToast(error.message);
   }
 }
 
-function viewDetail(id, type) {
-  const item = readDB().found.find(report => report.id === id);
-  if (!item || type !== "found") return;
+function viewPublicFound(reportId) {
+  const item = publicFoundCache.find(report => report.reportId === reportId);
+  if (!item) {
+    showToast("This found-person summary is no longer available.");
+    return;
+  }
   const fields = [
-    ["Approximate age", item.age],
-    ["Gender", item.gender],
-    ["Height (cm)", item.height],
-    ["Clothing / appearance", item.clothing],
+    ["Report ID", item.reportId],
+    ["Approximate age", item.age ?? "Not provided"],
+    ["Gender", item.gender || "Not specified"],
+    ["Approximate height (cm)", item.height || "Not provided"],
+    ["Clothing / appearance", item.clothing || "Not provided"],
     ["Found at", item.location],
-    ["Date and time", item.dateTime],
-    ["Additional observations", item.notes],
+    ["Date and time", formatDateTime(item.foundDateTime)],
+    ["Additional observations", item.notes || "Not provided"],
     ["Status", item.status]
   ];
-  $("detailContent").innerHTML = `<button class="text-btn" onclick="showPage('search')">← Back to reports</button><article class="detail-card"><span class="eyebrow">FOUND-PERSON INFORMATION</span><h2>Found-person report</h2>${item.photo ? `<img class="detail-photo" src="${item.photo}" alt="Report photo">` : ""}<div class="detail-grid">${fields.map(([label, value]) => `<div class="detail-field"><small>${escapeHTML(label)}</small><strong>${escapeHTML(value || "Not provided")}</strong></div>`).join("")}</div></article>`;
+  $("detailContent").innerHTML = `
+    <div class="back-row">
+      <button class="text-btn" onclick="showPage('search')">← Back to reports</button>
+    </div>
+    <article class="detail-card">
+      <span class="eyebrow">POLICE-REVIEWED FOUND-PERSON SUMMARY</span>
+      <h2>Found-person report ${escapeHTML(item.reportId)}</h2>
+      <div class="notice">Photographs and reporter contact numbers are omitted publicly to protect potentially vulnerable individuals.</div>
+      <div class="detail-grid">
+        ${fields.map(([label, value]) => `<div class="detail-field"><small>${escapeHTML(label)}</small><strong>${escapeHTML(value)}</strong></div>`).join("")}
+      </div>
+    </article>
+  `;
   showPage("detail");
 }
 
-function formatDateTime(value) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Time unavailable" : date.toLocaleString();
+function openTipModal(caseId, personName) {
+  $("tipForm").reset();
+  $("tipCaseId").value = caseId;
+  $("tipModalCaseLabel").textContent = `Submitting confidential lead for ${caseId} (${personName}).`;
+  if (currentUser && currentUser.role === "citizen") {
+    $("tipReporterName").value = currentUser.name;
+    $("tipReporterContact").value = currentUser.phone || currentUser.email;
+  }
+  openModal("tipModal");
 }
 
-function statusBadge(status) {
-  const className = `status-${String(status || "").toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-  return `<span class="status-badge ${className}">${escapeHTML(status || "Unknown")}</span>`;
-}
+async function requestCitizenResetCode(button) {
+  const emailInput = $("changeEmail");
+  const phoneInput = $("changePhone");
+  if (!emailInput.reportValidity() || !phoneInput.reportValidity()) return;
 
-function renderCaseTimeline(caseRecord, targetId) {
-  const target = $(targetId);
-  target.classList.remove("hidden");
-  const entries = Array.isArray(caseRecord.history) ? caseRecord.history : [];
-  const statuses = targetId === "citizenCaseTimeline"
-    ? CASE_STATUSES.filter(status => !["Person Found", "Case Closed"].includes(status))
-    : CASE_STATUSES;
-  const timeline = statuses.map(status => {
-    const statusEntries = entries.filter(entry => entry.status === status);
-    const state = status === caseRecord.currentStatus
-      ? "current"
-      : statusEntries.length
-        ? "complete"
-        : "pending";
-    const entryMarkup = statusEntries.length
-      ? statusEntries.map(entry => `<div class="timeline-update"><time>${escapeHTML(formatDateTime(entry.createdAt))}</time><p>${escapeHTML(entry.remarks || "No remarks provided.")}</p><small>Updated by ${escapeHTML(entry.actorName || entry.actorType)}${entry.policeId ? ` · ${escapeHTML(entry.policeId)}` : ""}${entry.policeStation ? ` · ${escapeHTML(entry.policeStation)}` : ""}</small></div>`).join("")
-      : '<p class="timeline-pending">Pending</p>';
-    return `<li class="timeline-item ${state}"><span class="timeline-marker" aria-hidden="true"></span><div class="timeline-content"><strong>${escapeHTML(status)}</strong>${entryMarkup}</div></li>`;
-  }).join("");
-  target.innerHTML = `<h3>${escapeHTML(caseRecord.caseId)} · ${escapeHTML(caseRecord.personName)}</h3><div class="case-timeline-heading"><div>${statusBadge(caseRecord.currentStatus)}<p>Last updated ${escapeHTML(formatDateTime(caseRecord.updatedAt))}</p>${caseRecord.assignedStation ? `<p>Assigned station: ${escapeHTML(caseRecord.assignedStation)}</p>` : ""}${caseRecord.assignedOfficer ? `<p>Assigned officer: ${escapeHTML(caseRecord.assignedOfficer.name)} (${escapeHTML(caseRecord.assignedOfficer.policeId)})</p>` : ""}</div></div><ol class="case-timeline">${timeline}</ol>`;
-}
-
-function renderPoliceCaseDetails(caseRecord) {
-  renderCaseTimeline(caseRecord, "policeCaseTimeline");
-  const target = $("policeCaseTimeline");
-  const field = (label, value) => `<div class="detail-field"><small>${escapeHTML(label)}</small><strong>${value === "" || value === null || value === undefined ? "Not provided" : escapeHTML(value)}</strong></div>`;
-  const section = (title, fields) => `<section class="case-report-section"><h4>${title}</h4><div class="detail-grid">${fields.map(([label, value]) => field(label, value)).join("")}</div></section>`;
-  const details = `
-    <section class="case-report-details">
-      <h3>Full submitted report</h3>
-      ${caseRecord.photo ? `<img class="detail-photo" src="${escapeHTML(caseRecord.photo)}" alt="Photograph submitted with the missing-person report">` : ""}
-      ${section("Person's information", [
-        ["Full name", caseRecord.personName],
-        ["Age", caseRecord.age],
-        ["Gender", caseRecord.gender],
-        ["Approximate height (cm)", caseRecord.height],
-        ["Approximate weight (kg)", caseRecord.weight],
-        ["Build / physical appearance", caseRecord.build],
-        ["Identification marks", caseRecord.identificationMarks],
-        ["Languages spoken", caseRecord.languages]
-      ])}
-      ${section("Last-seen information", [
-        ["Date last seen", caseRecord.lastSeenDate],
-        ["Approximate time", caseRecord.lastSeenTime],
-        ["Last-seen location / address", caseRecord.location],
-        ["Clothing worn", caseRecord.clothing],
-        ["Other belongings", caseRecord.belongings],
-        ["Additional circumstances", caseRecord.circumstances]
-      ])}
-      ${section("Complainant / police information", [
-        ["Complainant name", caseRecord.reporterName],
-        ["Relationship to person", caseRecord.reporterRelation],
-        ["Contact phone", caseRecord.reporterPhone],
-        ["Contact email", caseRecord.reporterEmail],
-        ["Police station contacted", caseRecord.policeStationContacted],
-        ["Complaint / FIR / CSR number", caseRecord.complaintReference],
-        ["Other information for police", caseRecord.policeNotes]
-      ])}
-    </section>`;
-  target.innerHTML = `${details}${target.innerHTML}`;
-  target.scrollIntoView({ behavior: "smooth", block: "start" });
-}
-
-function citizenCaseCard(caseRecord) {
-  return `<article class="case-card"><div class="case-card-heading"><strong>${escapeHTML(caseRecord.caseId)}</strong>${statusBadge(caseRecord.currentStatus)}</div><h3>${escapeHTML(caseRecord.personName)}</h3><p>${escapeHTML(caseRecord.location)}</p><p class="muted">Last updated ${escapeHTML(formatDateTime(caseRecord.updatedAt))}</p><button class="btn btn-outline" onclick="showCitizenCase('${escapeHTML(caseRecord.caseId)}')">View timeline</button></article>`;
-}
-
-async function renderCitizenDashboard() {
-  if (!currentUser || currentUser.role !== "citizen") return;
+  const email = emailInput.value.trim().toLowerCase();
+  const phone = phoneInput.value.trim().replace(/[\s()-]/g, "");
+  setButtonBusy(button, true, "Sending code...");
   try {
-    const [{ cases }, { notifications }] = await Promise.all([
-      apiGet("/api/cases"),
-      apiGet("/api/notifications")
-    ]);
-    $("citizenCases").innerHTML = cases.length
-      ? cases.map(citizenCaseCard).join("")
-      : '<div class="empty-state">You have not submitted any missing-person cases yet.</div>';
-    $("citizenNotifications").innerHTML = notifications.length
-      ? `<div class="notification-heading"><h3>Case notifications</h3><button class="text-btn" onclick="markNotificationsRead()">Mark all as read</button></div>${notifications.map(notification => `<button class="notification-card ${notification.readAt ? "read" : "unread"}" onclick="showCitizenCase('${escapeHTML(notification.caseId)}')"><strong>${escapeHTML(notification.caseId)}</strong><span>${escapeHTML(notification.message)}</span><time>${escapeHTML(formatDateTime(notification.createdAt))}</time></button>`).join("")}`
-      : '<div class="empty-state">No case updates yet.</div>';
-  } catch (error) {
-    $("citizenCases").innerHTML = `<div class="empty-state">${escapeHTML(error.message)}</div>`;
-  }
-}
-
-async function showCitizenCase(caseId) {
-  if (!currentUser || currentUser.role !== "citizen") {
-    requireCitizen("citizenDashboard");
-    return;
-  }
-  try {
-    const result = await apiGet(`/api/cases?caseId=${encodeURIComponent(caseId)}`);
-    const caseRecord = result.cases[0];
-    if (!caseRecord) {
-      $("citizenCaseTimeline").innerHTML = '<div class="empty-state">No case with that ID belongs to your account.</div>';
-      return;
-    }
-    renderCaseTimeline(caseRecord, "citizenCaseTimeline");
-  } catch (error) {
-    $("citizenCaseTimeline").innerHTML = `<div class="empty-state">${escapeHTML(error.message)}</div>`;
-  }
-}
-
-$("caseSearchForm").addEventListener("submit", async event => {
-  event.preventDefault();
-  const caseId = $("citizenCaseId").value.trim().toUpperCase();
-  if (!caseId) {
-    showToast("Enter a Case ID to search.");
-    return;
-  }
-  await showCitizenCase(caseId);
-});
-
-async function markNotificationsRead() {
-  try {
-    await apiPost("/api/notifications/read");
-    await renderCitizenDashboard();
+    const result = await apiPost("/api/citizens/request-password-reset", { email, phone });
+    citizenOtpSent = true;
+    syncChangePasswordMode();
+    $("demoOtpBanner").innerHTML = `
+      <strong>Simulated 6-digit verification code: <span class="otp-code-value">${escapeHTML(result.demoCode)}</span></strong>
+      <small>Enter this code below with your new password (valid for 10 minutes; also logged to the server console).</small>
+    `;
+    if ($("requestResetCodeBtn")) $("requestResetCodeBtn").textContent = "Resend verification code";
+    showToast("6-digit verification code generated.");
+    $("changeOtpCode").focus();
   } catch (error) {
     showToast(error.message);
+  } finally {
+    setButtonBusy(button, false);
+    if (citizenOtpSent && $("requestResetCodeBtn")) {
+      $("requestResetCodeBtn").textContent = "Resend verification code";
+    }
   }
 }
 
-async function renderPolice() {
-  if (!currentUser || currentUser.role !== "police") {
-    showPage("login");
-    setLoginRole("police");
-    return;
-  }
-  try {
-    const [{ cases }, db] = await Promise.all([apiGet("/api/cases"), Promise.resolve(readDB())]);
-    $("policeMetrics").innerHTML = `<div class="metric"><strong>${cases.filter(item => !item.verified).length}</strong><span>Awaiting verification</span></div><div class="metric"><strong>${cases.filter(item => item.verified && item.currentStatus !== "Case Closed").length}</strong><span>Active cases</span></div><div class="metric"><strong>${db.found.length}</strong><span>Found-person reports</span></div><div class="metric"><strong>${cases.filter(item => item.currentStatus === "Case Closed").length}</strong><span>Closed cases</span></div>`;
-    renderPoliceTable();
-  } catch (error) {
-    $("policeTable").innerHTML = `<div class="empty-state">${escapeHTML(error.message)}</div>`;
-  }
-}
-
-function setPoliceTab(tab, button) {
-  policeTab = tab;
-  document.querySelectorAll(".tab-btn").forEach(item => item.classList.remove("active"));
-  button.classList.add("active");
-  $("policeCaseTimeline").innerHTML = "";
-  $("policeCaseTimeline").classList.add("hidden");
-  renderPoliceTable();
-}
-
-function policeStatusControl(caseRecord) {
-  if (!caseRecord.verified) {
-    return `<button class="btn btn-primary" onclick="approveMissing('${escapeHTML(caseRecord.caseId)}')">Verify &amp; publish</button>`;
-  }
-  return `<div class="case-update-controls"><select id="status-${escapeHTML(caseRecord.caseId)}">${CASE_STATUSES.map(status => `<option value="${escapeHTML(status)}" ${caseRecord.currentStatus === status ? "selected" : ""}>${escapeHTML(status)}</option>`).join("")}</select><textarea id="remarks-${escapeHTML(caseRecord.caseId)}" rows="2" maxlength="2000" placeholder="Investigation remarks (optional)"></textarea><button class="btn btn-primary" onclick="updateCaseStatus('${escapeHTML(caseRecord.caseId)}')">Save update</button></div>`;
-}
-
-function policeCaseTable(cases, showControls) {
-  if (!cases.length) return '<div class="empty-state">No cases match your search.</div>';
-  return `<div class="table-wrap"><table><thead><tr><th>Case ID</th><th>Missing person</th><th>Location</th><th>Citizen / contact</th><th>Current status</th><th>Assigned officer / station</th>${showControls ? "<th>Update</th>" : ""}</tr></thead><tbody>${cases.map(item => `<tr><td>${escapeHTML(item.caseId)}</td><td>${escapeHTML(item.personName)}<br><small>Age ${escapeHTML(item.age)}</small><br><button class="text-btn" onclick="showPoliceCase('${escapeHTML(item.caseId)}')">Information about lost person</button></td><td>${escapeHTML(item.location)}</td><td>${escapeHTML(item.citizenName || item.reporterName)}<br><small>${escapeHTML(item.reporterPhone || "")}</small></td><td>${statusBadge(item.currentStatus)}${item.verified ? "" : "<br><small>Awaiting police verification</small>"}</td><td>${escapeHTML(item.assignedOfficer ? `${item.assignedOfficer.name} (${item.assignedOfficer.policeId})` : "Not assigned")}<br><small>${escapeHTML(item.assignedStation || "—")}</small></td>${showControls ? `<td>${policeStatusControl(item)}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
-}
-
-async function renderPoliceTable() {
-  if (!currentUser || currentUser.role !== "police") return;
-  if (policeTab === "closed") {
+function initAuthAndPublicHandlers() {
+  $("loginForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const submitBtn = event.target.querySelector('button[type="submit"]');
+    setButtonBusy(submitBtn, true, "Signing in...");
     try {
-      const { cases } = await apiGet("/api/cases?status=Case%20Closed");
-      $("policeTable").innerHTML = policeCaseTable(cases, false);
+      const email = $("loginEmail").value.trim().toLowerCase();
+      const password = $("loginPassword").value;
+      const result = loginRole === "police"
+        ? await apiPost("/api/police/login", {
+          email,
+          policeId: $("loginPoliceId").value.trim().toUpperCase(),
+          password
+        })
+        : await apiPost("/api/citizens/login", { email, password });
+      await signIn(result.user);
     } catch (error) {
-      $("policeTable").innerHTML = `<div class="empty-state">${escapeHTML(error.message)}</div>`;
+      showToast(error.message || "Unable to verify your login. Please try again.");
+    } finally {
+      setButtonBusy(submitBtn, false);
     }
-    return;
-  }
-  if (policeTab === "cases") {
-    await renderCaseManager();
-    return;
-  }
-  if (policeTab === "found") {
-    const foundReports = readDB().found;
-    $("policeTable").innerHTML = foundReports.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Age</th><th>Location</th><th>Submitted</th><th>Contact</th><th>Status</th></tr></thead><tbody>${foundReports.map(item => `<tr><td>${escapeHTML(item.age || "—")}</td><td>${escapeHTML(item.location)}</td><td>${escapeHTML(formatDateTime(item.submitted))}</td><td>${escapeHTML(item.phone || "—")}</td><td><select onchange="updateStatus('found',${item.id},this.value)">${["Found information", "Under review", "Referred to police", "Resolved"].map(status => `<option ${item.status === status ? "selected" : ""}>${status}</option>`).join("")}</select></td></tr>`).join("")}</tbody></table></div>`
-      : '<div class="empty-state">No found-person reports in this browser.</div>';
-    return;
-  }
-  try {
-    const { cases } = await apiGet("/api/cases");
-    $("policeTable").innerHTML = policeCaseTable(cases.filter(item => item.currentStatus !== "Case Closed"), true);
-  } catch (error) {
-    $("policeTable").innerHTML = `<div class="empty-state">${escapeHTML(error.message)}</div>`;
-  }
-}
+  });
 
-async function renderCaseManager() {
-  $("policeTable").innerHTML = `<div class="case-manager-search"><input id="policeCaseQuery" placeholder="Search Case ID, person, or location"><select id="policeCaseStatus"><option value="">All statuses</option>${CASE_STATUSES.map(status => `<option value="${escapeHTML(status)}">${escapeHTML(status)}</option>`).join("")}</select><button class="btn btn-primary" onclick="searchPoliceCases()">Search cases</button></div><div id="policeCaseResults"><div class="empty-state">Loading cases…</div></div>`;
-  await searchPoliceCases();
-}
+  $("registerForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!$("registerForm").reportValidity()) return;
+    const submitBtn = event.target.querySelector('button[type="submit"]');
+    setButtonBusy(submitBtn, true, "Creating account...");
+    try {
+      const result = await apiPost("/api/citizens/register", {
+        name: $("regName").value.trim(),
+        email: $("regEmail").value.trim().toLowerCase(),
+        phone: $("regPhone").value.trim().replace(/[\s()-]/g, ""),
+        password: $("regPassword").value
+      });
+      $("registerForm").reset();
+      $("loginEmail").value = result.user.email;
+      showToast("Account created; please sign in.");
+      showPage("login");
+      setLoginRole("citizen");
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      setButtonBusy(submitBtn, false);
+    }
+  });
 
-async function searchPoliceCases() {
-  const query = $("policeCaseQuery")?.value.trim() || "";
-  const status = $("policeCaseStatus")?.value || "";
-  const parameters = new URLSearchParams();
-  if (query) parameters.set("q", query);
-  if (status) parameters.set("status", status);
-  try {
-    const { cases } = await apiGet(`/api/cases?${parameters.toString()}`);
-    if ($("policeCaseResults")) $("policeCaseResults").innerHTML = policeCaseTable(cases, true);
-  } catch (error) {
-    if ($("policeCaseResults")) $("policeCaseResults").innerHTML = `<div class="empty-state">${escapeHTML(error.message)}</div>`;
-  }
-}
-
-async function approveMissing(caseId) {
-  try {
-    await apiPost(`/api/cases/${encodeURIComponent(caseId)}/verify`);
-    showToast("Case verified, assigned, and published.");
-    await renderPolice();
-    renderSearch();
-    renderHome();
-  } catch (error) {
-    showToast(error.message);
-  }
-}
-
-async function updateCaseStatus(caseId) {
-  const status = $(`status-${caseId}`).value;
-  const remarks = $(`remarks-${caseId}`).value.trim();
-  try {
-    await apiPost(`/api/cases/${encodeURIComponent(caseId)}/status`, { status, remarks });
-    showToast(status === "Case Closed"
-      ? "Case closed and moved to the police archive. Citizens cannot see the closure decision."
-      : status === "Person Found"
-        ? "Person Found recorded for police review. This status is hidden from citizens."
-        : "Case status and police update saved.");
-    await renderPoliceTable();
-    await renderPolice();
-    renderHome();
-  } catch (error) {
-    showToast(error.message);
-  }
-}
-
-async function showPoliceCase(caseId) {
-  try {
-    const { cases } = await apiGet(`/api/cases?q=${encodeURIComponent(caseId)}`);
-    const caseRecord = cases.find(item => item.caseId === caseId);
-    if (!caseRecord) {
-      showToast("Case not found.");
+  $("changePasswordForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    if (loginRole === "citizen" && !citizenOtpSent) {
+      await requestCitizenResetCode($("requestResetCodeBtn"));
       return;
     }
-    renderPoliceCaseDetails(caseRecord);
-  } catch (error) {
-    showToast(error.message);
-  }
-}
+    const newPassword = $("newPassword").value;
+    if (newPassword !== $("confirmPassword").value) {
+      showToast("New passwords do not match.");
+      return;
+    }
+    const submitBtn = $("savePasswordBtn");
+    setButtonBusy(submitBtn, true, "Saving password...");
+    try {
+      const email = $("changeEmail").value.trim().toLowerCase();
+      if (loginRole === "police") {
+        await apiPost("/api/police/change-password", {
+          email,
+          policeId: $("changePoliceId").value.trim().toUpperCase(),
+          currentPassword: $("currentPassword").value,
+          newPassword
+        });
+      } else {
+        await apiPost("/api/citizens/reset-password", {
+          email,
+          phone: $("changePhone").value.trim().replace(/[\s()-]/g, ""),
+          code: $("changeOtpCode").value.trim(),
+          newPassword
+        });
+      }
+      $("changePasswordForm").reset();
+      resetCitizenOtpState();
+      $("loginEmail").value = email;
+      showToast("Password updated. Sign in with your new password.");
+      showPage("login");
+    } catch (error) {
+      showToast(error.message || "Unable to change your password. Please try again.");
+    } finally {
+      setButtonBusy(submitBtn, false);
+    }
+  });
 
-function updateStatus(type, id, status) {
-  if (!currentUser || currentUser.role !== "police" || type !== "found") {
-    showToast("Only police users can update found-person report status.");
-    return;
-  }
-  const allowedStatuses = ["Found information", "Under review", "Referred to police", "Resolved"];
-  if (!allowedStatuses.includes(status)) {
-    showToast("Invalid report status.");
-    return;
-  }
-  const db = readDB();
-  const item = db.found.find(report => report.id === id);
-  if (!item) {
-    showToast("Report not found.");
-    return;
-  }
-  item.status = status;
-  saveDB(db);
-  renderPoliceTable();
-  renderSearch();
-  renderHome();
-  showToast("Case status updated.");
-}
+  $("changeEmail").addEventListener("input", () => {
+    if (loginRole === "citizen" && citizenOtpSent) resetCitizenOtpState();
+  });
+  $("changePhone").addEventListener("input", () => {
+    if (loginRole === "citizen" && citizenOtpSent) resetCitizenOtpState();
+  });
 
-$("searchInput").addEventListener("input", renderSearch);
-$("statusFilter").addEventListener("change", renderSearch);
+  $("tipForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const caseId = $("tipCaseId").value;
+    const submitBtn = event.target.querySelector('button[type="submit"]');
+    setButtonBusy(submitBtn, true, "Sending tip...");
+    try {
+      const result = await apiPost(`/api/public/reports/${encodeURIComponent(caseId)}/tips`, {
+        sightingLocation: $("tipLocation").value.trim(),
+        sightingDateTime: $("tipDateTime").value,
+        description: $("tipDescription").value.trim(),
+        reporterName: $("tipReporterName").value.trim(),
+        reporterContact: $("tipReporterContact").value.trim()
+      });
+      closeModal("tipModal");
+      $("tipForm").reset();
+      showToast(`Thank you. Tip ${result.tipId} has been forwarded privately to police.`);
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      setButtonBusy(submitBtn, false);
+    }
+  });
+
+  $("searchInput").addEventListener("input", renderSearch);
+  $("statusFilter").addEventListener("change", renderSearch);
+}
 
 window.addEventListener("load", async () => {
+  initAuthAndPublicHandlers();
+  initCitizenHandlers();
+  initPoliceHandlers();
+  setLoginRole("citizen");
+
   try {
     const result = await apiGet("/api/session");
     currentUser = result.user;
+    await refreshCitizenUnreadCount();
   } catch (error) {
     if (error.status !== 401) showToast(error.message);
   }
   updateNav();
-  renderHome();
+  if (currentUser?.role === "police") showPage("police");
+  else renderHome();
 });

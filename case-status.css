@@ -9,9 +9,10 @@
 .case-timeline-panel {
   min-width: 0;
   padding: 24px;
-  background: var(--white);
+  background: var(--card);
   border: 1px solid var(--line);
   border-radius: 14px;
+  box-shadow: var(--shadow-soft);
 }
 
 .dashboard-panel .section-heading {
@@ -30,16 +31,36 @@
 .case-search-controls,
 .case-manager-search {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
 .case-search-controls input,
 .case-manager-search input {
-  flex: 1;
+  flex: 1 1 220px;
+}
+
+.case-manager-search select {
+  flex: 0 1 220px;
 }
 
 .case-timeline-panel {
   margin-top: 20px;
+  scroll-margin-top: 96px;
+}
+
+.case-timeline-panel.timeline-pulse {
+  animation: timeline-highlight .85s ease;
+}
+
+@keyframes timeline-highlight {
+  0% { border-color: var(--primary); box-shadow: 0 0 0 4px rgba(34, 211, 238, .28); }
+  100% { border-color: var(--line); box-shadow: var(--shadow-soft); }
+}
+
+.case-card.active-case {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, .24), var(--shadow-soft);
 }
 
 .case-timeline-panel > h3 {
@@ -71,6 +92,7 @@
 
 .case-timeline-heading {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 15px;
   padding-bottom: 14px;
@@ -96,7 +118,7 @@
   bottom: 12px;
   left: 9px;
   width: 2px;
-  background: var(--line);
+  background: var(--line-strong);
   content: "";
 }
 
@@ -112,28 +134,42 @@
   z-index: 1;
   width: 20px;
   height: 20px;
-  border: 2px solid #cbd9d6;
+  border: 2px solid var(--line-strong);
   border-radius: 50%;
-  background: var(--white);
+  background: var(--card);
 }
 
 .timeline-item.complete .timeline-marker {
-  border-color: var(--teal);
-  background: var(--teal);
+  border-color: var(--primary);
+  background: var(--primary);
 }
 
 .timeline-item.current .timeline-marker {
-  border: 5px solid var(--teal);
-  box-shadow: 0 0 0 4px rgba(71, 125, 168, .12);
+  border: 5px solid var(--primary);
+  background: #F5F7FF;
+  box-shadow: 0 0 0 5px rgba(34, 211, 238, .22), 0 0 14px rgba(34, 211, 238, .45);
+}
+
+.timeline-current-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(34, 211, 238, .16);
+  border: 1px solid rgba(34, 211, 238, .4);
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 800;
+  vertical-align: middle;
 }
 
 .timeline-item.pending .timeline-content > strong,
 .timeline-pending {
-  color: #89979e;
+  color: #697491;
 }
 
 .timeline-item.current .timeline-content > strong {
-  color: var(--teal-dark);
+  color: var(--primary);
 }
 
 .timeline-content > strong {
@@ -146,20 +182,20 @@
   margin: 8px 0 0;
   padding: 11px 12px;
   border-radius: 8px;
-  border: 1px solid rgba(34, 211, 238, .12);
-  background: #171D38;
-  color: #EDF2FF;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
 }
 
 .timeline-update time,
 .timeline-update small {
-  color: #A8B3CC;
+  color: var(--muted);
   font-size: 11px;
 }
 
 .timeline-update p {
   margin: 6px 0;
-  color: #EDF2FF;
+  color: var(--ink);
   font-size: 13px;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -180,9 +216,9 @@
   padding: 18px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: var(--white);
-  box-shadow: 0 5px 18px rgba(23, 50, 77, .035);
-  transition: transform .2s, box-shadow .2s;
+  background: var(--card);
+  box-shadow: var(--shadow-soft);
+  transition: transform .2s, box-shadow .2s, border-color .2s;
 }
 
 .case-card-heading {
@@ -210,43 +246,54 @@
 .case-id-label {
   overflow-wrap: anywhere;
   font-weight: 700;
+  color: var(--primary) !important;
 }
 
 .status-badge {
   display: inline-flex;
   align-items: center;
-  padding: 5px 9px;
+  padding: 5px 10px;
   border-radius: 20px;
-  background: #171D38;
+  background: var(--card-elevated);
   color: #C9D3E7;
   font-size: 10px;
   font-weight: 800;
+  white-space: nowrap;
 }
 
-.status-report-submitted {
-  background: rgba(217,70,239,.12);
+.status-report-submitted,
+.status-new {
+  background: rgba(217, 70, 239, .15);
   color: #F0ABFC;
 }
 
 .status-under-verification,
-.status-investigation-started {
-  background: rgba(168,85,247,.15);
-  color: #C4B5FD;
+.status-investigation-started,
+.status-under-review,
+.status-follow-up-required {
+  background: rgba(168, 85, 247, .18);
+  color: #D8B4FE;
 }
 
-.status-fir-registered {
-  background: rgba(34,211,238,.12);
+.status-fir-registered,
+.status-referred-to-police,
+.status-reviewed {
+  background: rgba(34, 211, 238, .15);
   color: #67E8F9;
 }
 
-.status-person-found {
-  background: rgba(52,211,153,.12);
+.status-person-found,
+.status-found-information,
+.status-matched-to-case {
+  background: rgba(52, 211, 153, .15);
   color: #6EE7B7;
 }
 
-.status-case-closed {
-  background: rgba(34,211,238,.12);
-  color: #67E8F9;
+.status-case-closed,
+.status-resolved,
+.status-dismissed {
+  background: rgba(148, 163, 184, .18);
+  color: #CBD5E1;
 }
 
 .notification-heading {
@@ -268,49 +315,96 @@
   gap: 5px;
   margin: 8px 0;
   padding: 12px;
-  border: 1px solid rgba(34, 211, 238, .12);
+  border: 1px solid var(--line-strong);
   border-radius: 9px;
-  background: #171D38;
-  color: #EDF2FF;
+  background: var(--surface);
+  color: var(--ink);
   text-align: left;
 }
 
 .notification-card.unread {
-  border-left: 4px solid var(--teal);
-  background: linear-gradient(135deg, rgba(34, 211, 238, .10), #171D38);
+  border-left: 4px solid var(--primary);
+  background: linear-gradient(135deg, rgba(34, 211, 238, .12), var(--surface));
 }
 
 .notification-card span {
-  color: #EDF2FF;
+  color: var(--ink);
   font-size: 12px;
   line-height: 1.45;
 }
 
 .notification-card time {
-  color: #A8B3CC;
+  color: var(--muted);
   font-size: 10px;
 }
 
 .case-manager-search {
   align-items: center;
-  margin: 14px;
+  margin: 16px;
 }
 
 .case-update-controls {
   display: grid;
-  min-width: 190px;
+  min-width: 205px;
+  gap: 8px;
+}
+
+.officer-edit-controls {
+  display: grid;
+  min-width: 195px;
   gap: 7px;
 }
 
+.officer-edit-controls input {
+  padding: 7px 9px;
+  font-size: 12px;
+}
+
+.officer-edit-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.case-handling-summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 16px;
+}
+
 .case-update-controls textarea {
-  min-width: 180px;
+  min-width: 190px;
   font-size: 11px;
 }
 
 .case-update-controls select,
 .case-update-controls .btn {
-  padding: 8px;
+  padding: 8px 10px;
   font-size: 11px;
+}
+
+.inline-check {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 7px !important;
+  margin: 2px 0 !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  color: var(--muted) !important;
+}
+
+.inline-check input {
+  width: auto !important;
+}
+
+.remarks-hint {
+  margin: 0;
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .dashboard-cases-section {
@@ -320,6 +414,87 @@
 
 .dashboard-cases-section .section-heading h2 {
   margin-bottom: 0;
+}
+
+.police-subpanel {
+  padding: 18px;
+}
+
+.police-subpanel + .police-subpanel {
+  margin-top: 18px;
+}
+
+.police-split-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 20px;
+  padding: 16px;
+}
+
+.match-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  margin-top: 10px;
+}
+
+.match-score-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.match-score-high {
+  background: rgba(52, 211, 153, .16);
+  color: #6EE7B7;
+}
+
+.match-score-medium {
+  background: rgba(251, 191, 36, .16);
+  color: #FDE68A;
+}
+
+.match-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.reason-chip {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--card-elevated);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.tip-box {
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.audit-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 380px;
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 850px) {
@@ -332,6 +507,10 @@
   .dashboard-panel,
   .case-timeline-panel {
     padding: 17px;
+  }
+
+  .case-handling-summary {
+    grid-template-columns: 1fr;
   }
 
   .case-search-controls,
