@@ -384,12 +384,15 @@ async function renderAuditLogTab() {
           <option value="case.created">case.created</option>
           <option value="case.verified">case.verified</option>
           <option value="case.status_updated">case.status_updated</option>
+          <option value="case.officer_updated">case.officer_updated</option>
           <option value="case.tip_submitted">case.tip_submitted</option>
           <option value="case.tip_updated">case.tip_updated</option>
           <option value="found_report.created">found_report.created</option>
           <option value="found_report.status_updated">found_report.status_updated</option>
           <option value="found_report.matched">found_report.matched</option>
           <option value="auth.password_changed">auth.password_changed</option>
+          <option value="auth.password_reset_requested">auth.password_reset_requested</option>
+          <option value="auth.password_reset">auth.password_reset</option>
         </select>
         <button class="btn btn-primary" onclick="searchAuditLogs()">Filter logs</button>
       </div>

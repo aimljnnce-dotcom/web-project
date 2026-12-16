@@ -463,8 +463,8 @@ textarea { resize: vertical; }
 .tab-btn { padding: 10px 15px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--card); color: var(--muted); font-weight: 700; }
 .tab-btn.active { border-color: var(--primary); background: linear-gradient(135deg, #0E7490, #7C3AED); color: #fff; }
 .table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: 13px; background: var(--card); box-shadow: var(--shadow-soft); }
-table { width: 100%; min-width: 750px; border-collapse: collapse; font-size: 12px; }
-th, td { padding: 14px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+table { width: 100%; min-width: 680px; border-collapse: collapse; font-size: 12px; }
+th, td { padding: 12px 11px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 th { background: var(--surface); color: #C9D3E7; font-weight: 700; }
 td select { padding: 8px; font-size: 12px; }
 
@@ -610,12 +610,12 @@ footer p { color: var(--muted); font-size: 12px; line-height: 1.6; }
   .cards-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 800px) {
-  #loginPage.narrow-page { padding: 38px 5% 55px; }
+  #loginPage.narrow-page { padding: 30px 5% 55px; }
   .login-layout { max-width: 560px; grid-template-columns: 1fr; gap: 18px; }
+  .login-form-shell { order: -1; max-width: none; }
   .login-visual { min-height: 0; padding: 26px 28px 18px; }
   .login-illustration { width: min(100%, 430px); max-height: 280px; margin: 9px auto 0; }
   .login-visual-note { margin-top: 6px; }
-  .login-form-shell { max-width: none; }
 }
 @media (max-width: 600px) {
   .topbar { padding: 10px 5% 0; }

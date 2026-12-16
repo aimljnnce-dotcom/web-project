@@ -1,4 +1,2 @@
-.env
 data/*.sqlite-wal
 data/*.sqlite-shm
-node_modules/
